@@ -20,7 +20,7 @@ end
 
 function IntraOrth(A::Matrix,tol::Real=eps(real(eltype(A)))*opnorm(A,1)*size(A,2))
     if eltype(A) in [Float32;ComplexF32;Float64;ComplexF64]
-        Q,R,p = pqr(A,atol=tol,rtol=0,sketch=:none)
+        Q,R,p = pqr(A,atol=tol,rtol=0.0,sketch=:none)
         return Q,R[:,invperm(p)]
     else
         Q,R,p = qr(A,ColumnNorm())
@@ -140,12 +140,15 @@ function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol:
             α = opnorm(Rⱼ,1)
             Sⱼ = Qⱼ[:,1:sum(m[1:j])]'*Rⱼ #just as for BCGS
             Rⱼ -= Qⱼ[:,1:sum(m[1:j])]*Sⱼ #just as for BCGS
+            β = opnorm(Rⱼ,1)
             Qʰ¹,Rʰ¹ = IntraOrth(Rⱼ,α*deftol) #just as for BCGS
             Sᵣₑₛ = Qⱼ[:,1:sum(m[1:j])]'*Qʰ¹ #residual orthogonalisation coefficients
             Qʰ¹ -= Qⱼ[:,1:sum(m[1:j])]*Sᵣₑₛ #orthogonalise the Q-factor against Qⱼ (reorthogonalisation done properly)
+            γ = opnorm(Qʰ¹,1)
             Qʰ,Rʰ² = IntraOrth(Qʰ¹,α*deftol) #second IntraOrtho
             Sⱼ += Sᵣₑₛ*Rʰ¹ #Sᵣₑₛ is computed from the RRQR factorisation of post-first-orthogonalisation Rⱼ, so to be accounted for it must be run through the R-factor Rʰ¹
             Rʰ = Rʰ²*Rʰ¹ #in the case of deflation, this product is still defined
+            display([α;β;γ])
         elseif orth == :BMGS2 #this might actually be unnecessary, but we include it for completeness anyway
             α = opnorm(Rⱼ,1)
             for i in 1:sum(m[1:j]) #just as for BMGS
