@@ -1,4 +1,4 @@
-using LinearAlgebra,LowRankApprox,QuadEig,Printf
+using LinearAlgebra,GenericLinearAlgebra,Quadmath,LowRankApprox,QuadEig,Printf
 
 function fmean(v::Vector,f::Function,f⁻¹::Function)
     return f⁻¹(sum(f.(v))/size(v)[1])
@@ -18,7 +18,17 @@ function rrqr(A::Matrix,tol::Float64) #this is our IntraOrtho
     return Q,R*ColumnPermutation(p)' #return Q and (unfortunately non-upper trapezoidal) R
 end
 
-#here if l is a vector, it should be the block ranks in order
+function IntraOrth(A::Matrix,tol::Real=eps(real(eltype(A)))*opnorm(A,1)*size(A,2))
+    if eltype(A) in [Float32;ComplexF32;Float64;ComplexF64]
+        Q,R,p = pqr(A,atol=tol,rtol=0,sketch=:none)
+        return Q,R[:,invperm(p)]
+    else
+        Q,R,p = qr(A,ColumnNorm())
+        rk = sum([abs(r) > tol for r in diag(R)])
+        return Q[:,1:rk],R[1:rk,invperm(p)]
+    end
+end
+
 function BTOARRR(M::AbstractMatrix,D::AbstractMatrix,K::AbstractMatrix,Q::Matrix,U::Matrix,H::Matrix;l::Union{Int,Vector{Int}}=1,p::Real=1)
     MLU = lu(M)
     I₂QU = [Q*U[1:Int(size(U,1)//2),:];Q*U[Int(size(U,1)//2)+1:size(U,1),:]] #this costs a little extra memory to store, but should save recomputing
@@ -34,8 +44,6 @@ function BTOARRR(M::AbstractMatrix,D::AbstractMatrix,K::AbstractMatrix,Q::Matrix
         return retval
     end
 end
-
-#function BTOARRH(
 
 hermitify(A) = (A+A')/2 #for the Cholesky factorisation, which thinks a matrix that's not EXACTLY Hermitian isn't acceptable
 
@@ -63,12 +71,9 @@ Compute an orthogonal basis for the `k`th second-order Krylov subspace Gₖ(M⁻
  -`ρ₂::Float64`: 1-norm orthonormality residual ‖`UₖᴴUₖ`-I‖₁.\n
  -`ρ₃::Float64`: 1-norm TOAR relation residual ‖[A B;I 0]*(`I₂`⊗`Qₖ₋₁`)`Uₖ₋₁` - (`I₂`⊗`Qₖ`)`UₖHₖ`‖₁ / ‖(`I₂`⊗`Qₖ`)`UₖHₖ`‖₁.\n
 """
-function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol::Float64=NaN,verb::Int=0,orth::Symbol=:BCGS2)
+function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol::Float64=size(R,2)*eps(Float64),verb::Int=0,orth::Symbol=:BCGS2)
     n,l = size(R) #n and l are not function arguments, but are taken implicitly from R
 
-    if deftol ≡ NaN #if deftol isn't set, we give it a reasonable default
-        deftol = l*eps(Float64) #machine epsilon times the smallest dimension of the matrix is a standard numerical rank tolerance
-    end
     if deftol < eps(Float64) #warning about setting deflation tolerance too low
         @warn "deftol should not be set lower than ϵ≈2.22×10⁻¹⁶ (deftol=$deftol)\nSetting deftol to ϵ"
         deftol = eps(Float64)
@@ -96,7 +101,7 @@ function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol:
     m = zeros(Int,k) #array of ranks of Rⱼ-QⱼSⱼ (note that m[1] is m₀, not m₁)
     m₂ = zeros(Int,k) #array of ranks of block columns of Uⱼ
     m[1] = rank(R[1:l,:],rtol=deftol) #to save time, we start by taking the rank of a small full-width submatrix of R
-    m₂[1] = l #in this first step, where we have 
+    m₂[1] = l #in this first step, we have guaranteed full rank (I think?)
     if m[1] < l #if the small full-width submatrix was rank deficient (unlikely most of the time) 
         m[1] = rank(R,rtol=deftol) #test the rank of the full block vector R
         if m[1] < l #if R is rank-deficient
@@ -120,36 +125,40 @@ function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol:
         Rⱼ = M⁻¹(D(Qⱼ[:,1:sum(m[1:j])]*-Uⱼ⁽¹⁾[1:sum(m[1:j]),sum(m₂[1:j-1])+1:sum(m₂[1:j])]) + K(Qⱼ[:,1:sum(m[1:j])]*-Uⱼ⁽²⁾[1:sum(m[1:j]),sum(m₂[1:j-1])+1:sum(m₂[1:j])])) #take next Rⱼ block vector
         Sⱼ = Matrix{ComplexF64}(undef,sum(m[1:j]),l) #reallocating this each step of the algorithm shouldn't be a serious cost compared with other stuff
         if orth == :BCGS #the "I'm in a hurry and I don't care about numerical stability" approach
+            α = opnorm(Rⱼ,1) #should be cheap compared to other stuff
             Sⱼ = Qⱼ[:,1:sum(m[1:j])]'*Rⱼ #Sⱼ is assigned all at once with BLAS 3
             Rⱼ -= Qⱼ[:,1:sum(m[1:j])]*Sⱼ #Rⱼ is orthogonalised all at once with BLAS 3
-            Qʰ,Rʰ = rrqr(Rⱼ,deftol) #IntraOrtho
+            Qʰ,Rʰ = IntraOrth(Rⱼ,α*deftol) #IntraOrtho
         elseif orth == :BMGS #could still be unstable for ill-conditioned post-MGS Rⱼ
+            α = opnorm(Rⱼ,1)
             for i in 1:sum(m[1:j])
                 Sⱼ[i:i,:] = Qⱼ[:,i:i]'*Rⱼ #Sⱼ is assigned one row at a time
                 Rⱼ -= Qⱼ[:,i:i]*Sⱼ[i:i,:]
             end
-            Qʰ,Rʰ = rrqr(Rⱼ,deftol) #IntraOrtho
+            Qʰ,Rʰ = IntraOrth(Rⱼ,α*deftol) #IntraOrtho
         elseif orth == :BCGS2
+            α = opnorm(Rⱼ,1)
             Sⱼ = Qⱼ[:,1:sum(m[1:j])]'*Rⱼ #just as for BCGS
             Rⱼ -= Qⱼ[:,1:sum(m[1:j])]*Sⱼ #just as for BCGS
-            Qʰ¹,Rʰ¹ = rrqr(Rⱼ,deftol) #just as for BCGS
+            Qʰ¹,Rʰ¹ = IntraOrth(Rⱼ,α*deftol) #just as for BCGS
             Sᵣₑₛ = Qⱼ[:,1:sum(m[1:j])]'*Qʰ¹ #residual orthogonalisation coefficients
             Qʰ¹ -= Qⱼ[:,1:sum(m[1:j])]*Sᵣₑₛ #orthogonalise the Q-factor against Qⱼ (reorthogonalisation done properly)
-            Qʰ,Rʰ² = rrqr(Qʰ¹,deftol) #second IntraOrtho
+            Qʰ,Rʰ² = IntraOrth(Qʰ¹,α*deftol) #second IntraOrtho
             Sⱼ += Sᵣₑₛ*Rʰ¹ #Sᵣₑₛ is computed from the RRQR factorisation of post-first-orthogonalisation Rⱼ, so to be accounted for it must be run through the R-factor Rʰ¹
             Rʰ = Rʰ²*Rʰ¹ #in the case of deflation, this product is still defined
         elseif orth == :BMGS2 #this might actually be unnecessary, but we include it for completeness anyway
+            α = opnorm(Rⱼ,1)
             for i in 1:sum(m[1:j]) #just as for BMGS
                 Sⱼ[i:i,:] = Qⱼ[:,i:i]'*Rⱼ #just as for BMGS
                 Rⱼ -= Qⱼ[:,i:i]*Sⱼ[i:i,:] #just as for BMGS
             end #just as for BMGS
-            Qʰ¹,Rʰ¹ = rrqr(Rⱼ,deftol) #just as for BMGS
+            Qʰ¹,Rʰ¹ = IntraOrth(Rⱼ,α*deftol) #just as for BMGS
             Sᵣₑₛ = Matrix{ComplexF64}(undef,sum(m[1:j]),size(Qʰ¹,2))
             for i in 1:sum(m[1:j])
                 Sᵣₑₛ[i:i,:] = Qⱼ[:,i:i]'*Qʰ¹
                 Qʰ¹ -= Qⱼ[:,i:i]*Sᵣₑₛ[i:i,:]
             end
-            Qʰ,Rʰ² = rrqr(Qʰ¹,deftol) #just as for BCGS2
+            Qʰ,Rʰ² = IntraOrth(Qʰ¹,α*deftol) #just as for BCGS2
             Sⱼ += Sᵣₑₛ*Rʰ¹ #just as for BCGS2
             Rʰ = Rʰ²*Rʰ¹ #just as for BCGS2
         elseif orth == :CGS
@@ -635,36 +644,40 @@ function continueBTOAR!(M⁻¹::Function,D::Function,K::Function,Q::Matrix,U::Ma
         R = M⁻¹(D(Q[:,1:sum(m[1:j])]*-U⁽¹⁾[1:sum(m[1:j]),sum(m₂[1:j-1])+1:sum(m₂[1:j])]) + K(Q[:,1:sum(m[1:j])]*-U⁽²⁾[1:sum(m[1:j]),sum(m₂[1:j-1])+1:sum(m₂[1:j])])) #take next Rⱼ block vector
         S = Matrix{ComplexF64}(undef,sum(m[1:j]),l)
         if orth == :BCGS #the "I'm in a hurry and I don't care about numerical stability" approach
+            α = opnorm(R,1)
             S = Q[:,1:sum(m[1:j])]'*R #Sⱼ is assigned all at once with BLAS 3
             R -= Q[:,1:sum(m[1:j])]*S #Rⱼ is orthogonalised all at once with BLAS 3
-            Qʰ,Rʰ = rrqr(R,deftol) #IntraOrtho
+            Qʰ,Rʰ = IntraOrth(R,α*deftol) #IntraOrtho
         elseif orth == :BMGS #could still be unstable for ill-conditioned post-MGS Rⱼ
+            α = opnorm(R,1)
             for i in 1:sum(m[1:j])
                 S[i:i,:] = Q[:,i:i]'*R #Sⱼ is assigned one row at a time
                 R -= Q[:,i:i]*S[i:i,:]
             end
-            Qʰ,Rʰ = rrqr(R,deftol) #IntraOrtho
+            Qʰ,Rʰ = IntraOrth(R,α*deftol) #IntraOrtho
         elseif orth == :BCGS2
+            α = opnorm(R,1)
             S = Q[:,1:sum(m[1:j])]'*R #just as for BCGS
             R -= Q[:,1:sum(m[1:j])]*S #just as for BCGS
-            Qʰ¹,Rʰ¹ = rrqr(R,deftol) #just as for BCGS
+            Qʰ¹,Rʰ¹ = IntraOrth(R,α*deftol) #just as for BCGS
             Sᵣₑₛ = Q[:,1:sum(m[1:j])]'*Qʰ¹ #residual orthogonalisation coefficients
             Qʰ¹ -= Q[:,1:sum(m[1:j])]*Sᵣₑₛ #orthogonalise the Q-factor against Qⱼ (reorthogonalisation done properly)
-            Qʰ,Rʰ² = rrqr(Qʰ¹,deftol) #second IntraOrtho
+            Qʰ,Rʰ² = IntraOrth(Qʰ¹,α*deftol) #second IntraOrtho
             S += Sᵣₑₛ*Rʰ¹ #Sᵣₑₛ is computed from the RRQR factorisation of post-first-orthogonalisation Rⱼ, so to be accounted for it must be run through the R-factor Rʰ¹
             Rʰ = Rʰ²*Rʰ¹ #in the case of deflation, this product is still defined
         elseif orth == :BMGS2 #this might actually be unnecessary, but we include it for completeness anyway
+            α = opnorm(R,1)
             for i in 1:sum(m[1:j]) #just as for BMGS
                 S[i:i,:] = Q[:,i:i]'*R #just as for BMGS
                 R -= Q[:,i:i]*S[i:i,:] #just as for BMGS
             end #just as for BMGS
-            Qʰ¹,Rʰ¹ = rrqr(R,deftol) #just as for BMGS
+            Qʰ¹,Rʰ¹ = IntraOrth(R,α*deftol) #just as for BMGS
             Sᵣₑₛ = Matrix{ComplexF64}(undef,sum(m[1:j]),size(Qʰ¹,2))
             for i in 1:size(Q,2)
                 Sᵣₑₛ[i:i,:] = Q[:,i:i]'*Qʰ¹
                 Qʰ¹ -= Q[:,i:i]*Sᵣₑₛ[i:i,:]
             end
-            Qʰ,Rʰ² = rrqr(Qʰ¹,deftol) #just as for BCGS2+
+            Qʰ,Rʰ² = IntraOrth(Qʰ¹,α*deftol) #just as for BCGS2+
             S += Sᵣₑₛ*Rʰ¹ #just as for BCGS2+
             Rʰ = Rʰ²*Rʰ¹ #just as for BCGS2+
         elseif orth == :MGS
@@ -1213,3 +1226,5 @@ end
 ########## Sort out the unreliable/inconsistent block rank decisions (take pre-orthogonalisation norm of Rⱼ) and rename rrqr to IntraOrth
 ########## Sort out in-place behaviour of continueBTOAR() (currently it still has to work with a copy of Q)
 
+########## At some point we will want full support for single and quadruple precision (some parts of this may be hard to do - Float128 may not be supported everywhere)
+########## We should re-do docstrings and beef up input validation a bit
