@@ -71,7 +71,7 @@ Compute an orthogonal basis for the `k`th second-order Krylov subspace Gₖ(M⁻
  -`ρ₂::Float64`: 1-norm orthonormality residual ‖`UₖᴴUₖ`-I‖₁.\n
  -`ρ₃::Float64`: 1-norm TOAR relation residual ‖[A B;I 0]*(`I₂`⊗`Qₖ₋₁`)`Uₖ₋₁` - (`I₂`⊗`Qₖ`)`UₖHₖ`‖₁ / ‖(`I₂`⊗`Qₖ`)`UₖHₖ`‖₁.\n
 """
-function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol::Float64=size(R,2)*eps(Float64),verb::Int=0,orth::Symbol=:BCGS2)
+function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol::Float64=size(R,2)*eps(real(eltype(R))),verb::Int=0,orth::Symbol=:BCGS2)
     n,l = size(R) #n and l are not function arguments, but are taken implicitly from R
 
     if deftol < eps(Float64) #warning about setting deflation tolerance too low
