@@ -140,15 +140,12 @@ function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol:
             α = opnorm(Rⱼ,1)
             Sⱼ = Qⱼ[:,1:sum(m[1:j])]'*Rⱼ #just as for BCGS
             Rⱼ -= Qⱼ[:,1:sum(m[1:j])]*Sⱼ #just as for BCGS
-            β = opnorm(Rⱼ,1)
             Qʰ¹,Rʰ¹ = IntraOrth(Rⱼ,α*deftol) #just as for BCGS
             Sᵣₑₛ = Qⱼ[:,1:sum(m[1:j])]'*Qʰ¹ #residual orthogonalisation coefficients
             Qʰ¹ -= Qⱼ[:,1:sum(m[1:j])]*Sᵣₑₛ #orthogonalise the Q-factor against Qⱼ (reorthogonalisation done properly)
-            γ = opnorm(Qʰ¹,1)
             Qʰ,Rʰ² = IntraOrth(Qʰ¹,α*deftol) #second IntraOrtho
             Sⱼ += Sᵣₑₛ*Rʰ¹ #Sᵣₑₛ is computed from the RRQR factorisation of post-first-orthogonalisation Rⱼ, so to be accounted for it must be run through the R-factor Rʰ¹
             Rʰ = Rʰ²*Rʰ¹ #in the case of deflation, this product is still defined
-            display([α;β;γ])
         elseif orth == :BMGS2 #this might actually be unnecessary, but we include it for completeness anyway
             α = opnorm(Rⱼ,1)
             for i in 1:sum(m[1:j]) #just as for BMGS
@@ -393,7 +390,7 @@ Compute some eigenpairs of the QEP `(λ²M + λD + K)x=0` using the block TOAR a
  -`V::Matrix{ComplexF64}`: Array of Ritz vectors (approximate eigenvectors).\n
  -`ρ::Vector{ComplexF64}`: Array of backward error residuals for the eigenpairs.\n
 """
-function quadEigBTOAR(M::AbstractMatrix,D::AbstractMatrix,K::AbstractMatrix,k::Int,l::Int;σ::Union{Float64,Complex{Float64}}=0.0+0.0im,inv::Bool=true,dtol::Float64=1e-10,rrv::Int=0,flvd::Bool=true,verb::Int=0,check_singular::Bool=false)
+function quadEigBTOAR(M::AbstractMatrix,D::AbstractMatrix,K::AbstractMatrix,k::Int,l::Int;σ::Union{Float64,Complex{Float64}}=0.0+0.0im,inv::Bool=true,dtol::Float64=1e-10,rrv::Int=0,flvd::Bool=true,verb::Int=0,check_singular::Bool=false,hb::Bool=false)
     n = size(M,1) #take n implicitly
     if false in (n .== [size(M,2);size(D,1);size(D,2);size(K,1);size(K,2)]) #M, D and K must all be n×n
         error("M, D and K must all be n×n")
@@ -407,8 +404,12 @@ function quadEigBTOAR(M::AbstractMatrix,D::AbstractMatrix,K::AbstractMatrix,k::I
         @warn "valid values of verb are 0, 1 and 2\nSetting verb to 0"
         verb = 0
     end
+    if rrv > 0 && hb
+        @warn "taking eigenvalues from the Hessenberg matrix is incompatible with refined Ritz vectors\nSetting rrv to 0"
+        rrv = 0
+    end
     
-    if check_singular
+    if check_singular #this should be better
         if (cond(M,1) > 1e10) && (cond(K,1) > 1e10) #only if both of these two are singular can the whole QEP be
             test_λ = [1e-9,1e-6,1e-3,1.0,1e3,1e6,1e9,-1e-9,-1e-6,-1e-3,-1.0,-1e3,-1e6,-1e9] #only test real values, this is not exhaustive
             could_be_singular = true
@@ -465,25 +466,29 @@ function quadEigBTOAR(M::AbstractMatrix,D::AbstractMatrix,K::AbstractMatrix,k::I
     if verb > 0
         print("== BTOAR ALGORITHM ==\n\n")
     end
-    Qₖ,_,_ = BTOAR(M⁻¹,D¹,K¹,rand(ComplexF64,n,l),k,deftol=dtol,verb=verb) #run the BTOAR algorithm
+    Qₖ,U,H = BTOAR(M⁻¹,D¹,K¹,rand(ComplexF64,n,l),k,deftol=dtol,verb=verb) #run the BTOAR algorithm
     m = size(Qₖ,2) #there might have been deflations
     
-    if false #rrv (temporary bodge)
+    if rrv > 0
         MQₖ = M¹(Qₖ) #save intermediate step for refined ritz vectors
         DQₖ = D¹(Qₖ)
         KQₖ = K¹(Qₖ)
         Mₘ = Qₖ'*MQₖ #reduced order QEP
         Dₘ = Qₖ'*DQₖ
         Kₘ = Qₖ'*KQₖ
-    else
+    elseif !hb #no need to project if we're using the Hessenberg matrix
         Mₘ = Qₖ'*M¹(Qₖ) #reduced order QEP
         Dₘ = Qₖ'*D¹(Qₖ)
         Kₘ = Qₖ'*K¹(Qₖ)
     end
-    LP = linearize(Kₘ,Dₘ,Mₘ) #linearize the QEP
-    Z = Matrix{ComplexF64}(undef,m,2m) #preallocate space for reduced-order eigenvectors
-    λ,V = eigen(LP.A,LP.B) #generalised eigenproblem solver
-    if false #rrv (temporary bodge)
+    if hb
+        λ,V = eigen(H[1:size(H,2),:])
+    else #if we're not using the Hessenber matrix, we explicitly project
+        LP = linearize(Kₘ,Dₘ,Mₘ) #linearize the QEP
+        Z = Matrix{ComplexF64}(undef,m,2m) #preallocate space for reduced-order eigenvectors
+        λ,V = eigen(LP.A,LP.B) #generalised eigenproblem solver
+    end
+    if rrv > 0
         MQₖᵀMQₖ = MQₖ'MQₖ #pre-form matrices for faster formation of PQ
         MQₖᵀDQₖ = MQₖ'DQₖ #these multiplications are (kl×n)(n×kl)
         MQₖᵀKQₖ = MQₖ'KQₖ
@@ -498,10 +503,10 @@ function quadEigBTOAR(M::AbstractMatrix,D::AbstractMatrix,K::AbstractMatrix,k::I
             PQᵀPQ = λ[i]'^2*(λ[i]^2*MQₖᵀMQₖ + λ[i]*MQₖᵀDQₖ + MQₖᵀKQₖ) + λ[i]'*(λ[i]^2*DQₖᵀMQₖ + λ[i]*DQₖᵀDQₖ + DQₖᵀKQₖ) + λ[i]^2*KQₖᵀMQₖ + λ[i]*KQₖᵀDQₖ + KQₖᵀKQₖ #matrix to find least dominant right singular vector of
             Z[:,i] = arpack ? eigs(PQᵀPQ,nev=1,which=:LM,ritzvec=true,v0=V[1:m,i],sigma=0.0,tol=1e-50)[2] : svd(λ[i]^2*MQₖ + λ[i]*DQₖ + KQₖ).V[:,m]
         end
-    else
+    elseif !hb #we only do this if we are not using the Hessenberg matrix
         for i in 1:2m #extract quadratic eigenvectors
             Z[:,i] = (abs(λ[i]) > 1) ? V[1:m,i] : V[m+1:2m,i] #this should be more stable I think
-            Z[:,i] /= norm(Z[:,i]) #normalise
+            Z[:,i] /= norm(Z[:,i])
         end
     end
     
@@ -509,10 +514,10 @@ function quadEigBTOAR(M::AbstractMatrix,D::AbstractMatrix,K::AbstractMatrix,k::I
     λ .+= σ/γ #unshift eigenvalues
     λ .*= γ #unscale eigenvalues
     
-    X = Qₖ*Z #transform eigenvectors back to full-sized space (they stay normalised)
+    X = hb ? (opnorm(U[1:Int(end/2),1:size(H,2)],1)>opnorm(U[Int(end/2)+1:end,1:size(H,2)],1) ? Qₖ*U[1:Int(end/2),1:size(H,2)]*V : Qₖ*U[Int(end/2)+1:end,1:size(H,2)]*V) : Qₖ*Z #in both methods, eigenvectors should stay normalised
     
-    ρ = Vector{Float64}(undef,2m) #preallocate space for residuals
-    for i in 1:2m #calculate backward error residuals
+    ρ = Vector{Float64}(undef,hb ? size(H,2) : 2m) #preallocate space for residuals
+    for i in 1:(hb ? size(H,2) : 2m) #calculate backward error residuals
         ρ[i] = norm(λ[i]^2*M*X[:,i]+λ[i]*D*X[:,i]+K*X[:,i]) / (abs2(λ[i])*Mₙₒᵣₘ+abs(λ[i])*Dₙₒᵣₘ+Kₙₒᵣₘ)
     end
     if verb == 2 #if maximum verbosity, we say a bit about the quality of results
@@ -886,7 +891,7 @@ Compute some eigenpairs of the QEP `(λ²M + λD + K)x=0` using the restarted bl
  -`X::Matrix`: array of Ritz vectors.\n
  -`ρ::Vector`: array of backward error residuals for returned eigenpairs `λ`,`X`.\n
 """
-function quadEigRBTOAR(M::AbstractMatrix,D::AbstractMatrix,K::AbstractMatrix;req::Int=100,tol::Float64=1e-10,kl_max::Int=300,l::Int=1,step::Int=10,σ::Union{Float64,ComplexF64}=0.0+0.0im,which::Symbol=:SM,keep::Function=every,dtol::Float64=1e-10,rrv::Int=0,flvd::Bool=true,verb::Int=0,check_singular::Bool=false,give_up::Int=10,glob::Bool=false,extra_space::Int=0,orth::Symbol=:BCGS2)
+function quadEigRBTOAR(M::AbstractMatrix,D::AbstractMatrix,K::AbstractMatrix;req::Int=100,tol::Float64=1e-10,kl_max::Int=300,l::Int=1,step::Int=10,σ::Union{Float64,ComplexF64}=0.0+0.0im,which::Symbol=:SM,keep::Function=every,dtol::Float64=1e-10,rrv::Int=0,flvd::Bool=true,verb::Int=0,check_singular::Bool=false,give_up::Int=10,glob::Bool=false,extra_space::Int=0,orth::Symbol=:BCGS2,hb::Bool=false)
     n = size(M,1) #take n implicitly
     if false in (n .== [size(M,2);size(D,1);size(D,2);size(K,1);size(K,2)]) #M, D and K must all be n×n
         error("M, D and K must all be n×n")
@@ -935,6 +940,10 @@ function quadEigRBTOAR(M::AbstractMatrix,D::AbstractMatrix,K::AbstractMatrix;req
     end
     if rrv < 0
         @error "rrv must be positive (got $rrv)"
+    end
+    if rrv > 0 && hb
+        @warn "taking eigenvalues from the Hessenberg matrix is incompatible with refined Ritz vectors\nSetting rrv to 0"
+        rrv = 0
     end
     if !(orth in [:BMGS;:BMGS2;:BCGS;:BCGS2;:CGS;:MGS;:CGS2;:MGS2;:BMGS_old]) #I will maybe add other orthogonalisation schemes later
         @warn "Orthogonalisation scheme $orth not supported\nDefaulting to :BCGS2"
@@ -1063,25 +1072,28 @@ function quadEigRBTOAR(M::AbstractMatrix,D::AbstractMatrix,K::AbstractMatrix;req
 
             #display([opnorm(MQᵀMQ-MQ'MQ)/opnorm(MQᵀMQ);opnorm(MQᵀDQ-MQ'DQ)/opnorm(MQᵀDQ);opnorm(MQᵀKQ-MQ'KQ)/opnorm(MQᵀKQ);opnorm(DQᵀMQ-DQ'MQ)/opnorm(DQᵀMQ);opnorm(DQᵀDQ-DQ'DQ)/opnorm(DQᵀDQ);opnorm(DQᵀKQ-DQ'KQ)/opnorm(DQᵀKQ);opnorm(KQᵀMQ-KQ'MQ)/opnorm(KQᵀMQ);opnorm(KQᵀDQ-KQ'DQ)/opnorm(KQᵀDQ);opnorm(KQᵀKQ-KQ'KQ)/opnorm(KQᵀKQ)])
         end
-
-        #solve reduced-order problem
-        LP = linearize(QᵀKQ,QᵀDQ,QᵀMQ) #linearize the QEP
-        Z = Matrix{ComplexF64}(undef,m,2m) #preallocate space for reduced-order eigenvectors
-        λ,V = eigen(LP.A,LP.B)
-        for i in 1:2m #extract quadratic eigenvectors
-            Z[:,i] = (abs(λ[i]) > 1) ? V[1:m,i] : V[m+1:2m,i] #this should be more stable I think
-            Z[:,i] /= norm(Z[:,i]) #normalise
+        
+        if hb
+            λ,V = eigen(H[1:size(H,2),:])
+        else
+            LP = linearize(QᵀKQ,QᵀDQ,QᵀMQ) #linearize the QEP
+            Z = Matrix{ComplexF64}(undef,m,2m)
+            λ,V = eigen(LP.A,LP.B)
+            for i in 1:2m #extract quadratic eigenvectors
+                Z[:,i] = (abs(λ[i]) > 1) ? V[1:m,i] : V[m+1:2m,i] #this should be more stable I think
+                Z[:,i] /= norm(Z[:,i]) #normalise
+            end
         end
 
         #uninvert, unscale, project back to full space
         λ .^= (inv ? -1 : 1) #if QEP was inverted, uninvert eigenvalues
         λ .+= σ/γ #unshift eigenvalues
         λ .*= γ #unscale eigenvalues
-        X = Q*Z #transform eigenvectors back to full-sized space (they stay normalised)
+        X = hb ? (opnorm(U[1:Int(end/2),1:size(H,2)],1)>opnorm(U[Int(end/2)+1:end,1:size(H,2)],1) ? Q*U[1:Int(end/2),1:size(H,2)]*V : Q*U[Int(end/2)+1:end,1:size(H,2)]*V) : Q*Z #transform eigenvectors back to full-sized space (they stay normalised)
 
         #compute residuals
-        ρ = Vector{Float64}(undef,2m)
-        for i in 1:2m #calculate backward error residuals
+        ρ = Vector{Float64}(undef,size(λ,1))
+        for i in 1:size(λ,1) #calculate backward error residuals
             ρ[i] = keep(λ[i]) ? (norm(λ[i]^2*M*X[:,i]+λ[i]*D*X[:,i]+K*X[:,i]) / (abs2(λ[i])*Mₙₒᵣₘ+abs(λ[i])*Dₙₒᵣₘ+Kₙₒᵣₘ)) : 1e100 #if not in DoI, set residual to arbitrary high value
         end
         good = sum((ρ .< tol) .&& keep.(λ)) #number of acceptable residuals in domain of interest THIS LINE COULD ACTUALLY BE SIMPLIFIED NOW BECAUSE OF L.761 OPTIMISATION
@@ -1219,15 +1231,18 @@ end
 ########## FFS tidy this code up a bit (and add nice subscript unicode characters and stuff lol)
 ########## There should really be one BTOAR function that can either take starting vector or continue from BTOAR relation
 
-########## Add option for using the Hessenberg matrix for Ritz values (to quadEigBTOAR and quadEigRBTOAR)
+########## Add option for using the Hessenberg matrix for Ritz values to quadEigRBTOAR (already done for quadEigBTOAR)
 ########## BTOAR should not always need to return residuals, instead have a relation residual function that verb=2 calls
-########## change U orthogonalisation to make it so partial breakdown can be handled (this could be a bit of work lol)
+########## change U orthogonalisation to make it so partial breakdown can be handled (did I already do this? should make verb say the breakdown rank)
 ########## Make sure verb=0 means say nothing, verb=1 means say only things that are cheap to say, verb=2 means say lots of things (Make verb a bit more thorough for verb==2)
 ########## Make changes to continueBTOAR that were done to BTOAR:
 #          Allow for partial breakdowns (this has not actually been tested and shown to work for breakdowns for BTOAR yet)
 ########## Add input validation to BTOARRR
 ########## Sort out the unreliable/inconsistent block rank decisions (take pre-orthogonalisation norm of Rⱼ) and rename rrqr to IntraOrth
 ########## Sort out in-place behaviour of continueBTOAR() (currently it still has to work with a copy of Q)
+########## Implement power iteration method for RRVs in quadEigBTOAR() as well
 
 ########## At some point we will want full support for single and quadruple precision (some parts of this may be hard to do - Float128 may not be supported everywhere)
 ########## We should re-do docstrings and beef up input validation a bit
+########## The singular checker needs work and probably needs to be a bit more reliable/tested
+########## There shoul be an option, when projecting eigenvectors, to choose whether to bother checking whether to ue the top or bottom half of U for stability, rather than what we have now which is to check when explicitly projecting and not check when not explicitly projecting
