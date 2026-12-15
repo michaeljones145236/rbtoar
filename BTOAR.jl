@@ -123,7 +123,7 @@ function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol:
     
     for j in 1:k-1 #main for loop
         Rⱼ = M⁻¹(D(Qⱼ[:,1:sum(m[1:j])]*-Uⱼ⁽¹⁾[1:sum(m[1:j]),sum(m₂[1:j-1])+1:sum(m₂[1:j])]) + K(Qⱼ[:,1:sum(m[1:j])]*-Uⱼ⁽²⁾[1:sum(m[1:j]),sum(m₂[1:j-1])+1:sum(m₂[1:j])])) #take next Rⱼ block vector
-        Sⱼ = Matrix{ComplexF64}(undef,sum(m[1:j]),l) #reallocating this each step of the algorithm shouldn't be a serious cost compared with other stuff
+        Sⱼ = Matrix{ComplexF64}(undef,sum(m[1:j]),m₂[j]) #reallocating this each step of the algorithm shouldn't be a serious cost compared with other stuff
         if orth == :BCGS #the "I'm in a hurry and I don't care about numerical stability" approach
             α = opnorm(Rⱼ,1) #should be cheap compared to other stuff
             Sⱼ = Qⱼ[:,1:sum(m[1:j])]'*Rⱼ #Sⱼ is assigned all at once with BLAS 3
@@ -162,11 +162,10 @@ function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol:
             Sⱼ += Sᵣₑₛ*Rʰ¹ #just as for BCGS2
             Rʰ = Rʰ²*Rʰ¹ #just as for BCGS2
         elseif orth == :CGS
-            Sⱼ = Matrix{ComplexF64}(undef,sum(m[1:j]),l) #maximum possible size of Sⱼ if there are no deflations
-            Qʰ = Matrix{ComplexF64}(undef,n,l) #maximum possible size of Qʰ if there are no deflations
-            Rʰ = zeros(ComplexF64,l,l) #maximum possible size of Rʰ if there are no deflations
+            Qʰ = Matrix{ComplexF64}(undef,n,m₂[j]) #maximum possible size of Qʰ if there are no deflations
+            Rʰ = zeros(ComplexF64,m₂[j],m₂[j]) #maximum possible size of Rʰ if there are no deflations
             η = 0 #keeps track of the rank of the new block so far
-            for i in 1:l
+            for i in 1:m₂[j]
                 α = norm(Rⱼ[:,i]) #needed in a moment for deflation detection
                 Sⱼ[:,i] = Qⱼ[:,1:sum(m[1:j])]'*Rⱼ[:,i] #orthogonalisation coefficients against previously orthogonalised blocks
                 Rʰ[1:η,i] = Qʰ[:,1:η]'*Rⱼ[:,i] #orthogonalisation coefficients against orthogonalised part of current block
@@ -181,11 +180,10 @@ function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol:
                 end
             end
         elseif orth == :MGS
-            Sⱼ = Matrix{ComplexF64}(undef,sum(m[1:j]),l) #maximum possible size of Sⱼ if there are no deflations
-            Qʰ = Matrix{ComplexF64}(undef,n,l) #maximum possible size of Qʰ if there are no deflations
-            Rʰ = zeros(ComplexF64,l,l) #maximum possible size of Rʰ if there are no deflations
+            Qʰ = Matrix{ComplexF64}(undef,n,m₂[j]) #maximum possible size of Qʰ if there are no deflations
+            Rʰ = zeros(ComplexF64,m₂[j],m₂[j]) #maximum possible size of Rʰ if there are no deflations
             η = 0 #keeps track of the rank of the new block so far
-            for i in 1:l
+            for i in 1:m₂[j]
                 α = norm(Rⱼ[:,i]) #needed in a moment for deflation detection
                 for ι in 1:sum(m[1:j]) #ran out of latin iteration variable names lol
                     Sⱼ[ι,i] = Qⱼ[:,ι]'*Rⱼ[:,i] #orthogonalisation coefficients against previously orthogonalised blocks
@@ -205,11 +203,10 @@ function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol:
                 end
             end
         elseif orth == :CGS2
-            Sⱼ = Matrix{ComplexF64}(undef,sum(m[1:j]),l) #maximum possible size of Sⱼ if there are no deflations
-            Qʰ = Matrix{ComplexF64}(undef,n,l) #maximum possible size of Qʰ if there are no deflations
-            Rʰ = zeros(ComplexF64,l,l) #maximum possible size of Rʰ if there are no deflations
+            Qʰ = Matrix{ComplexF64}(undef,n,m₂[j]) #maximum possible size of Qʰ if there are no deflations
+            Rʰ = zeros(ComplexF64,m₂[j],m₂[j]) #maximum possible size of Rʰ if there are no deflations
             η = 0 #keeps track of the rank of the new block so far
-            for i in 1:l
+            for i in 1:m₂[j]
                 α = norm(Rⱼ[:,i]) #needed in a moment for deflation detection
                 Sⱼ[:,i] = Qⱼ[:,1:sum(m[1:j])]'*Rⱼ[:,i] #orthogonalisation coefficients against previously orthogonalised blocks
                 Rʰ[1:η,i] = Qʰ[:,1:η]'*Rⱼ[:,i] #orthogonalisation coefficients against orthogonalised part of current block
@@ -229,13 +226,12 @@ function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol:
                 end
             end
         elseif orth == :MGS2
-            Sⱼ = Matrix{ComplexF64}(undef,sum(m[1:j]),l) #maximum possible size of Sⱼ if there are no deflations
             Sᵣₑₛ = Vector{ComplexF64}(undef,sum(m[1:j])) 
-            Qʰ = Matrix{ComplexF64}(undef,n,l) #maximum possible size of Qʰ if there are no deflations
-            Rʰ = zeros(ComplexF64,l,l) #maximum possible size of Rʰ if there are no deflations
-            Rᵣₑₛ = Vector{ComplexF64}(undef,l-1) #l-1 because it only stores the superdiagonal part from orthogonalisation, not the norm
+            Qʰ = Matrix{ComplexF64}(undef,n,m₂[j]) #maximum possible size of Qʰ if there are no deflations
+            Rʰ = zeros(ComplexF64,m₂[j],m₂[j]) #maximum possible size of Rʰ if there are no deflations
+            Rᵣₑₛ = Vector{ComplexF64}(undef,m₂[j]-1) #m₂[j]-1 because it only stores the superdiagonal part from orthogonalisation, not the norm
             η = 0 #keeps track of the rank of the new block so far
-            for i in 1:l
+            for i in 1:m₂[j]
                 α = norm(Rⱼ[:,i]) #needed in a moment for deflation detection
                 for ι in 1:sum(m[1:j]) #ran out of latin iteration variable names lol
                     Sⱼ[ι,i] = Qⱼ[:,ι]'*Rⱼ[:,i] #orthogonalisation coefficients against previously orthogonalised blocks
@@ -275,11 +271,11 @@ function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol:
                 Rⱼ -= Qⱼ[:,i:i]*Sᵣₑₛ #correct Rⱼ
                 Sⱼ[i:i,:] += Sᵣₑₛ #correct Sⱼ (no need to do this in the loop really...)
             end
-            Qʰ,Rʰ = rrqr(Rⱼ,deftol) #technically not actually a rank-revealing QR but it doesn't really matter
+            Qʰ,Rʰ = rrqr(Rⱼ,deftol) #we keep the legacy function here for old times' sake
         end
         
         m[j+1] = size(Qʰ,2) #record the rank of Rⱼ-Qⱼ*Sⱼ
-        if m[j+1] < l #if we have deflation
+        if m[j+1] < m₂[j] #if we have deflation
             if verb == 1 #if we have medium verbosity
                 print("🟨j=$j,mⱼ=$(m[j+1])\n") #tell the user
             elseif verb == 2 #if we have high verbosity
@@ -312,23 +308,24 @@ function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol:
         end
         Qⱼ[:,sum(m[1:j])+1:sum(m[1:j+1])] = Qʰ
         Uʰ = Uⱼ⁽¹⁾[1:sum(m[1:j]),sum(m₂[1:j-1])+1:sum(m₂[1:j])] #we copy this because we want to modify it in the orthogonalisation without modifying Uⱼ
+        α = opnorm([Sⱼ;Rʰ;Uʰ],1) #for IntraOrth absolute tolerance
         for i = 1:j #second-level orthogonalisation always uses BMGS2, since we don't care about cost for small matrices
             Hₖ[sum(m₂[1:i-1])+1:sum(m₂[1:i]),sum(m₂[1:j-1])+1:sum(m₂[1:j])] = Uⱼ⁽¹⁾[1:sum(m[1:j]),sum(m₂[1:i-1])+1:sum(m₂[1:i])]'*Sⱼ + Uⱼ⁽²⁾[1:sum(m[1:j]),sum(m₂[1:i-1])+1:sum(m₂[1:i])]'*Uʰ #fill in new block column of Hₖ
             Sⱼ -= Uⱼ⁽¹⁾[1:sum(m[1:j]),sum(m₂[1:i-1])+1:sum(m₂[1:i])]*Hₖ[sum(m₂[1:i-1])+1:sum(m₂[1:i]),sum(m₂[1:j-1])+1:sum(m₂[1:j])] #orthogonalise Sⱼ against Uⱼ⁽¹⁾ (this should give 0 when j=1 I think)
             Uʰ -= Uⱼ⁽²⁾[1:sum(m[1:j]),sum(m₂[1:i-1])+1:sum(m₂[1:i])]*Hₖ[sum(m₂[1:i-1])+1:sum(m₂[1:i]),sum(m₂[1:j-1])+1:sum(m₂[1:j])] #and Uʰ against Uⱼ⁽²⁾
         end
-        Qᵗ¹,Rᵗ¹ = rrqr([Sⱼ;Rʰ;Uʰ],deftol)
+        Qᵗ¹,Rᵗ¹ = IntraOrth([Sⱼ;Rʰ;Uʰ],α*deftol)
         Qᵗ¹ = Matrix(Qᵗ¹)
         for i = 1:j
             Hᵣₑₛ = Uⱼ⁽¹⁾[1:sum(m[1:j]),sum(m₂[1:i-1])+1:sum(m₂[1:i])]'*Qᵗ¹[1:sum(m[1:j]),:] + Uⱼ⁽²⁾[1:sum(m[1:j]),sum(m₂[1:i-1])+1:sum(m₂[1:i])]'*Qᵗ¹[sum(m[1:j])+1+size(Rʰ,1):2sum(m[1:j])+size(Rʰ,1),:] #not the full residual
             Qᵗ¹ -= [Uⱼ⁽¹⁾[1:sum(m[1:j]),sum(m₂[1:i-1])+1:sum(m₂[1:i])];zeros(size(Rʰ,1),m₂[i]);Uⱼ⁽²⁾[1:sum(m[1:j]),sum(m₂[1:i-1])+1:sum(m₂[1:i])]]*Hᵣₑₛ
             Hₖ[sum(m₂[1:i-1])+1:sum(m₂[1:i]),sum(m₂[1:j-1])+1:sum(m₂[1:j])] += Hᵣₑₛ*Rᵗ¹ #correct block column of Hₖ
         end
-        Qᵗ,Rᵗ² = rrqr(Qᵗ¹,deftol)
+        Qᵗ,Rᵗ² = IntraOrth(Qᵗ¹,α*deftol)
         Qᵗ = Matrix(Qᵗ) #we must force explicit formation of Qᵗ
         Rᵗ = Rᵗ²*Rᵗ¹
         m₂[j+1] = size(Qᵗ,2)
-        if rank(Rᵗ,rtol=deftol) < l #this means (at least partial) breakdown of the concurrent block Arnoldi procedure
+        if rank(Rᵗ,rtol=deftol) < m₂[j] #this means (at least partial) breakdown of the concurrent block Arnoldi procedure
             if verb == 2
                 rk = rank(Rᵗ,rtol=deftol)
                 print("🟥Breakdown at j=$j (rank=$rk)\n")
@@ -354,10 +351,6 @@ function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol:
         end=#
     end
     
-    j = k-1 #rather than going through the expression for ρ₃ and changing every j to k-1, I just set this and copy-paste it
-    #ρ₁ = opnorm(Qⱼ'*Qⱼ-I,1) # }
-    #ρ₂ = opnorm(Uⱼ'*Uⱼ-I,1) # } - these two residuals are easier to type out than ρ₃
-    #ρ₃ = opnorm([-(M⁻¹(D(Qⱼ[:,1:sum(m[1:j])]*Uⱼ[1:sum(m[1:j]),1:j*l]) + K(Qⱼ[:,1:sum(m[1:j])]*Uⱼ[sum(m)+1:sum(m)+sum(m[1:j]),1:j*l])));Qⱼ[:,1:sum(m[1:j])]*Uⱼ[1:sum(m[1:j]),1:j*l]] - [Qⱼ*Uⱼ[1:sum(m),:];Qⱼ*Uⱼ[sum(m)+1:2sum(m),:]]*Hₖ[1:(j+1)l,1:j*l],1) / opnorm([Qⱼ*Uⱼ[1:sum(m),:];Qⱼ*Uⱼ[sum(m)+1:2sum(m),:]]*Hₖ[1:(j+1)l,1:j*l],1) #this was soul-crushing to debug
     if verb == 1
         print("🟦")
     elseif verb == 2
@@ -390,7 +383,7 @@ Compute some eigenpairs of the QEP `(λ²M + λD + K)x=0` using the block TOAR a
  -`V::Matrix{ComplexF64}`: Array of Ritz vectors (approximate eigenvectors).\n
  -`ρ::Vector{ComplexF64}`: Array of backward error residuals for the eigenpairs.\n
 """
-function quadEigBTOAR(M::AbstractMatrix,D::AbstractMatrix,K::AbstractMatrix,k::Int,l::Int;σ::Union{Float64,Complex{Float64}}=0.0+0.0im,inv::Bool=true,dtol::Float64=1e-10,rrv::Int=0,flvd::Bool=true,verb::Int=0,check_singular::Bool=false,hb::Bool=false)
+function quadEigBTOAR(M::AbstractMatrix,D::AbstractMatrix,K::AbstractMatrix,k::Int,l::Int;σ::Union{Float64,Complex{Float64}}=0.0+0.0im,inv::Bool=true,dtol::Float64=1e-10,rrv::Int=0,flvd::Bool=true,verb::Int=0,check_singular::Bool=false,hb::Bool=false,orth::Symbol=:BCGS2)
     n = size(M,1) #take n implicitly
     if false in (n .== [size(M,2);size(D,1);size(D,2);size(K,1);size(K,2)]) #M, D and K must all be n×n
         error("M, D and K must all be n×n")
@@ -466,7 +459,7 @@ function quadEigBTOAR(M::AbstractMatrix,D::AbstractMatrix,K::AbstractMatrix,k::I
     if verb > 0
         print("== BTOAR ALGORITHM ==\n\n")
     end
-    Qₖ,U,H = BTOAR(M⁻¹,D¹,K¹,rand(ComplexF64,n,l),k,deftol=dtol,verb=verb) #run the BTOAR algorithm
+    Qₖ,U,H = BTOAR(M⁻¹,D¹,K¹,rand(ComplexF64,n,l),k,deftol=dtol,verb=verb,orth=orth) #run the BTOAR algorithm
     m = size(Qₖ,2) #there might have been deflations
     
     if rrv > 0
@@ -649,8 +642,8 @@ function continueBTOAR!(M⁻¹::Function,D::Function,K::Function,Q::Matrix,U::Ma
     H = [Matrix{ComplexF64}(H) zeros(size(H,1),k*l);zeros(k*l,size(H,2)) zeros(k*l,k*l)] #fill in with zeros to be careful
     
     for j in 1:k #main for loop
-        R = M⁻¹(D(Q[:,1:sum(m[1:j])]*-U⁽¹⁾[1:sum(m[1:j]),sum(m₂[1:j-1])+1:sum(m₂[1:j])]) + K(Q[:,1:sum(m[1:j])]*-U⁽²⁾[1:sum(m[1:j]),sum(m₂[1:j-1])+1:sum(m₂[1:j])])) #take next Rⱼ block vector
-        S = Matrix{ComplexF64}(undef,sum(m[1:j]),l)
+        R = M⁻¹(D(Q[:,1:sum(m[1:j])]*-U⁽¹⁾[1:sum(m[1:j]),sum(m₂[1:j-1])+1:sum(m₂[1:j])]) + K(Q[:,1:sum(m[1:j])]*-U⁽²⁾[1:sum(m[1:j]),sum(m₂[1:j-1])+1:sum(m₂[1:j])])) #first time round this does something rather inefficient (but kind of elegant in a weird way) see comments at the bottom
+        S = Matrix{ComplexF64}(undef,sum(m[1:j]),m₂[j])
         if orth == :BCGS #the "I'm in a hurry and I don't care about numerical stability" approach
             α = opnorm(R,1)
             S = Q[:,1:sum(m[1:j])]'*R #Sⱼ is assigned all at once with BLAS 3
@@ -689,11 +682,11 @@ function continueBTOAR!(M⁻¹::Function,D::Function,K::Function,Q::Matrix,U::Ma
             S += Sᵣₑₛ*Rʰ¹ #just as for BCGS2+
             Rʰ = Rʰ²*Rʰ¹ #just as for BCGS2+
         elseif orth == :MGS
-            S = Matrix{ComplexF64}(undef,sum(m[1:j]),l) #maximum possible size of Sⱼ if there are no deflations
-            Qʰ = Matrix{ComplexF64}(undef,n,l) #maximum possible size of Qʰ if there are no deflations
-            Rʰ = zeros(ComplexF64,l,l) #maximum possible size of Rʰ if there are no deflations
+            S = Matrix{ComplexF64}(undef,sum(m[1:j]),m₂[j])) #maximum possible size of Sⱼ if there are no deflations
+            Qʰ = Matrix{ComplexF64}(undef,n,m₂[j])) #maximum possible size of Qʰ if there are no deflations
+            Rʰ = zeros(ComplexF64,m₂[j]),m₂[j])) #maximum possible size of Rʰ if there are no deflations
             η = 0 #keeps track of the rank of the new block so far
-            for i in 1:l
+            for i in 1:m₂[j])
                 α = norm(R[:,i]) #needed in a moment for deflation detection
                 for ι in 1:sum(m[1:j]) #ran out of latin iteration variable names lol
                     S[ι,i] = Qⱼ[:,ι]'*R[:,i] #orthogonalisation coefficients against previously orthogonalised blocks
@@ -713,11 +706,11 @@ function continueBTOAR!(M⁻¹::Function,D::Function,K::Function,Q::Matrix,U::Ma
                 end
             end
         elseif orth == :CGS2
-            Sⱼ = Matrix{ComplexF64}(undef,sum(m[1:j]),l) #maximum possible size of Sⱼ if there are no deflations
-            Qʰ = Matrix{ComplexF64}(undef,n,l) #maximum possible size of Qʰ if there are no deflations
-            Rʰ = zeros(ComplexF64,l,l) #maximum possible size of Rʰ if there are no deflations
+            Sⱼ = Matrix{ComplexF64}(undef,sum(m[1:j]),m₂[j])) #maximum possible size of Sⱼ if there are no deflations
+            Qʰ = Matrix{ComplexF64}(undef,n,m₂[j])) #maximum possible size of Qʰ if there are no deflations
+            Rʰ = zeros(ComplexF64,m₂[j]),m₂[j])) #maximum possible size of Rʰ if there are no deflations
             η = 0 #keeps track of the rank of the new block so far
-            for i in 1:l
+            for i in 1:m₂[j])
                 α = norm(R[:,i]) #needed in a moment for deflation detection
                 S[:,i] = Q[:,1:sum(m[1:j])]'*R[:,i] #orthogonalisation coefficients against previously orthogonalised blocks
                 Rʰ[1:η,i] = Qʰ[:,1:η]'*R[:,i] #orthogonalisation coefficients against orthogonalised part of current block
@@ -737,13 +730,13 @@ function continueBTOAR!(M⁻¹::Function,D::Function,K::Function,Q::Matrix,U::Ma
                 end
             end
         elseif orth == :MGS2
-            S = Matrix{ComplexF64}(undef,sum(m[1:j]),l) #maximum possible size of Sⱼ if there are no deflations
+            S = Matrix{ComplexF64}(undef,sum(m[1:j]),m₂[j])) #maximum possible size of Sⱼ if there are no deflations
             Sᵣₑₛ = Vector{ComplexF64}(undef,sum(m[1:j])) 
-            Qʰ = Matrix{ComplexF64}(undef,n,l) #maximum possible size of Qʰ if there are no deflations
-            Rʰ = zeros(ComplexF64,l,l) #maximum possible size of Rʰ if there are no deflations
+            Qʰ = Matrix{ComplexF64}(undef,n,m₂[j])) #maximum possible size of Qʰ if there are no deflations
+            Rʰ = zeros(ComplexF64,m₂[j]),m₂[j])) #maximum possible size of Rʰ if there are no deflations
             Rᵣₑₛ = Vector{ComplexF64}(undef,l-1) #l-1 because it only stores the superdiagonal part from orthogonalisation, not the norm
             η = 0 #keeps track of the rank of the new block so far
-            for i in 1:l
+            for i in 1:m₂[j])
                 α = norm(Rⱼ[:,i]) #needed in a moment for deflation detection
                 for ι in 1:sum(m[1:j]) #ran out of latin iteration variable names lol
                     S[ι,i] = Q[:,ι]'*R[:,i] #orthogonalisation coefficients against previously orthogonalised blocks
@@ -786,7 +779,7 @@ function continueBTOAR!(M⁻¹::Function,D::Function,K::Function,Q::Matrix,U::Ma
             Qʰ,Rʰ = rrqr(R,deftol)
         end
         m[j+1] = size(Qʰ,2) #record the rank of Rⱼ-Qⱼ*Sⱼ
-        if m[j+1] < l #if we have deflation
+        if m[j+1] < m₂[j]) #if we have deflation
             if verb == 1 #if we have medium verbosity
                 print("🟨j=$j,mⱼ=$(m[j+1])\n") #tell the user
             elseif verb == 2 #if we have high verbosity
@@ -819,23 +812,24 @@ function continueBTOAR!(M⁻¹::Function,D::Function,K::Function,Q::Matrix,U::Ma
         end
         Q[:,sum(m[1:j])+1:sum(m[1:j+1])] = Qʰ #append the newly computed block column to Qⱼ
         Uʰ = U⁽¹⁾[1:sum(m[1:j]),sum(m₂[1:j-1])+1:sum(m₂[1:j])] #we copy this because we want to modify it in the orthogonalisation without modifying Uⱼ
+        α = opnorm([S;Rʰ;Uʰ],1) #for IntraOrth absolute tolerance
         for i = 1:j #second-level orthogonalisation always uses BMGS2, since we don't care about cost for small matrices
             H[sum(m₂[1:i-1])+1:sum(m₂[1:i]),sum(m₂[1:j-1])+1:sum(m₂[1:j])] = U⁽¹⁾[1:sum(m[1:j]),sum(m₂[1:i-1])+1:sum(m₂[1:i])]'*S + U⁽²⁾[1:sum(m[1:j]),sum(m₂[1:i-1])+1:sum(m₂[1:i])]'*Uʰ #fill in new block column of Hₖ
             S -= U⁽¹⁾[1:sum(m[1:j]),sum(m₂[1:i-1])+1:sum(m₂[1:i])]*H[sum(m₂[1:i-1])+1:sum(m₂[1:i]),sum(m₂[1:j-1])+1:sum(m₂[1:j])] #orthogonalise Sⱼ against Uⱼ⁽¹⁾ (this should give 0 when j=1 I think)
             Uʰ -= U⁽²⁾[1:sum(m[1:j]),sum(m₂[1:i-1])+1:sum(m₂[1:i])]*H[sum(m₂[1:i-1])+1:sum(m₂[1:i]),sum(m₂[1:j-1])+1:sum(m₂[1:j])] #and Uʰ against Uⱼ⁽²⁾
         end
-        Qᵗ¹,Rᵗ¹ = rrqr([S;Rʰ;Uʰ],deftol)
+        Qᵗ¹,Rᵗ¹ = IntraOrth([S;Rʰ;Uʰ],α*deftol)
         Qᵗ¹ = Matrix(Qᵗ¹)
         for i = 1:j
             Hᵣₑₛ = U⁽¹⁾[1:sum(m[1:j]),sum(m₂[1:i-1])+1:sum(m₂[1:i])]'*Qᵗ¹[1:sum(m[1:j]),:] + U⁽²⁾[1:sum(m[1:j]),sum(m₂[1:i-1])+1:sum(m₂[1:i])]'*Qᵗ¹[sum(m[1:j])+1+size(Rʰ,1):2sum(m[1:j])+size(Rʰ,1),:] #not the full residual
             Qᵗ¹ -= [U⁽¹⁾[1:sum(m[1:j]),sum(m₂[1:i-1])+1:sum(m₂[1:i])];zeros(size(Rʰ,1),m₂[i]);U⁽²⁾[1:sum(m[1:j]),sum(m₂[1:i-1])+1:sum(m₂[1:i])]]*Hᵣₑₛ
             H[sum(m₂[1:i-1])+1:sum(m₂[1:i]),sum(m₂[1:j-1])+1:sum(m₂[1:j])] += Hᵣₑₛ*Rᵗ¹ #correct block column of Hₖ
         end
-        Qᵗ,Rᵗ² = rrqr(Qᵗ¹,deftol)
+        Qᵗ,Rᵗ² = IntraOrth(Qᵗ¹,α*deftol)
         Qᵗ = Matrix(Qᵗ) #we must force explicit formation of Qᵗ
         Rᵗ = Rᵗ²*Rᵗ¹
         m₂[j+1] = size(Qᵗ,2)
-        if rank(Rᵗ,rtol=deftol) < l #this means (at least partial) breakdown of the concurrent block Arnoldi procedure
+        if rank(Rᵗ,rtol=deftol) < m₂[j]) #this means (at least partial) breakdown of the concurrent block Arnoldi procedure
             if verb == 2
                 rk = rank(Rᵗ,rtol=deftol)
                 print("🟥Breakdown at j=$j (rank=$rk)\n")
@@ -1238,11 +1232,13 @@ end
 ########## Make changes to continueBTOAR that were done to BTOAR:
 #          Allow for partial breakdowns (this has not actually been tested and shown to work for breakdowns for BTOAR yet)
 ########## Add input validation to BTOARRR
-########## Sort out the unreliable/inconsistent block rank decisions (take pre-orthogonalisation norm of Rⱼ) and rename rrqr to IntraOrth
+########## Look into why IntraOrth sometimes makes very different rank decisions to non-block GS (example: QEP34658) (and rework warnings about dtol values) (I think this may be because of 1-norm of block vectors instead of 2-norm or Frobenius norm. We may have to spend more operations if we want to make things consistent, or do a maximum 2-norm of column thing or something like that idk)
 ########## Sort out in-place behaviour of continueBTOAR() (currently it still has to work with a copy of Q)
 ########## Implement power iteration method for RRVs in quadEigBTOAR() as well
+########## Change l in non-block GS methods to m_2 so it is breakdown-compatible
 
 ########## At some point we will want full support for single and quadruple precision (some parts of this may be hard to do - Float128 may not be supported everywhere)
 ########## We should re-do docstrings and beef up input validation a bit
 ########## The singular checker needs work and probably needs to be a bit more reliable/tested
-########## There shoul be an option, when projecting eigenvectors, to choose whether to bother checking whether to ue the top or bottom half of U for stability, rather than what we have now which is to check when explicitly projecting and not check when not explicitly projecting
+########## There should be an option, when projecting eigenvectors, to choose whether to bother checking whether to ue the top or bottom half of U for stability, rather than what we have now which is to check when explicitly projecting and not check when not explicitly projecting
+########## continueBTOAR() starts the first round with R being the full size of the previously generated subspace. This seems to work actually, since normally it will deflate back down to l or lower in the orthogonalisation. Still, this is sometimes painfully inefficient. It is a nice, elegant way to get around the problem of not knowing the current deflated block size in continueBTOAR() though. To fix this it is rather awkward: we would need m₂ to have values displaced by 1 and we would need to return the current block size from BTOAR() and pass it to continueBTOAR(). To fully sort this out, we would also need to make sure the deflation strategy (which, as of writing, needs to be reworked anyway) handles this permanent block size decreases well
