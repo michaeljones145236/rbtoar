@@ -74,14 +74,14 @@ Compute an orthogonal basis for the `k`th second-order Krylov subspace Gₖ(M⁻
 function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol::Float64=size(R,2)*eps(real(eltype(R))),verb::Int=0,orth::Symbol=:BCGS2)
     n,l = size(R) #n and l are not function arguments, but are taken implicitly from R
 
-    if deftol < eps(Float64) #warning about setting deflation tolerance too low
+    #=if deftol < eps(Float64) #warning about setting deflation tolerance too low
         @warn "deftol should not be set lower than ϵ≈2.22×10⁻¹⁶ (deftol=$deftol)\nSetting deftol to ϵ"
         deftol = eps(Float64)
     end
     if deftol ≥ 1.0 #not sure what the highest reasonable deftol would be
         @warn "deftol way too large (deftol=$deftol)\nSetting deftol to ϵl=$(l*eps(Float64))"
         deftol = l*eps(Float64)
-    end
+    end=#
     if k*l > n #warning about setting k too large
         @warn "kl greater than n, expect deflation (kl = $(k*l), n = $n)"
     end
@@ -93,7 +93,7 @@ function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol:
         @warn "valid values of verb are 0, 1 and 2\nSetting verb to 0"
         verb = 0
     end
-    if !(orth in [:BMGS;:BMGS2;:BCGS;:BCGS2;:BMGS_old;:CGS;:CGS2;:MGS;:MGS2]) #I will maybe add other orthogonalisation schemes later
+    if !(orth in [:BMGS;:BMGS2;:BCGS;:BCGS2;:BMGS_old;:CGS;:CGS2;:MGS;:MGS2;:BCGS2DDT]) #I will maybe add other orthogonalisation schemes later
         @warn "Orthogonalisation scheme $orth not supported\nDefaulting to :BCGS2"
         orth = :BCGS2
     end
@@ -259,6 +259,27 @@ function BTOAR(M⁻¹::Function,D::Function,K::Function,R::Matrix,k::Int;deftol:
                     η += 1 #a new column will be added, so rank is incremented
                     Qʰ[:,η] = Rⱼ[:,i]/Rʰ[η,i] #new column (here Rʰ[η,i] is what Rʰ[η+1,i] was before, careful)
                 end
+            end
+        elseif orth == :BCGS2DDT
+            α = opnorm(Rⱼ,1)
+            Sⱼ = Qⱼ[:,1:sum(m[1:j])]'*Rⱼ #just as for BCGS
+            Rⱼ -= Qⱼ[:,1:sum(m[1:j])]*Sⱼ #just as for BCGS
+            Qʰ¹,Rʰ¹ = IntraOrth(Rⱼ,α*deftol) #just as for BCGS
+            Sᵣₑₛ = Qⱼ[:,1:sum(m[1:j])]'*Qʰ¹ #residual orthogonalisation coefficients
+            Qʰ¹ -= Qⱼ[:,1:sum(m[1:j])]*Sᵣₑₛ #orthogonalise the Q-factor against Qⱼ (reorthogonalisation done properly)
+            Qʰ²,Rʰ² = IntraOrth(Qʰ¹,α*deftol) #second IntraOrtho
+            Sⱼ += Sᵣₑₛ*Rʰ¹ #Sᵣₑₛ is computed from the RRQR factorisation of post-first-orthogonalisation Rⱼ, so to be accounted for it must be run through the R-factor Rʰ¹
+            if norm(Qⱼ[:,1:m[1]]'*Qʰ²[:,end]) > 1e-15
+                Sᵣₑₛ = Qⱼ[:,1:sum(m[1:j])]'*Qʰ²
+                Qʰ² -= Qⱼ[:,1:sum(m[1:j])]*Sᵣₑₛ
+                deftol *= 10; display(deftol)
+                Qʰ³,Rʰ³ = IntraOrth(Qʰ²,α*deftol)
+                Sⱼ += Sᵣₑₛ*Rʰ²*Rʰ¹
+                Qʰ = Qʰ³
+                Rʰ = Rʰ³*Rʰ²*Rʰ¹
+            else
+                Qʰ = Qʰ²
+                Rʰ = Rʰ²*Rʰ¹ #in the case of deflation, this product is still defined
             end
         else #:BMGS_old, the old method that I used
             for i in 1:sum(m[1:j]) #first pass of MGS on each vector in the block against Qⱼ
@@ -682,11 +703,11 @@ function continueBTOAR!(M⁻¹::Function,D::Function,K::Function,Q::Matrix,U::Ma
             S += Sᵣₑₛ*Rʰ¹ #just as for BCGS2+
             Rʰ = Rʰ²*Rʰ¹ #just as for BCGS2+
         elseif orth == :MGS
-            S = Matrix{ComplexF64}(undef,sum(m[1:j]),m₂[j])) #maximum possible size of Sⱼ if there are no deflations
-            Qʰ = Matrix{ComplexF64}(undef,n,m₂[j])) #maximum possible size of Qʰ if there are no deflations
-            Rʰ = zeros(ComplexF64,m₂[j]),m₂[j])) #maximum possible size of Rʰ if there are no deflations
+            S = Matrix{ComplexF64}(undef,sum(m[1:j]),m₂[j]) #maximum possible size of Sⱼ if there are no deflations
+            Qʰ = Matrix{ComplexF64}(undef,n,m₂[j]) #maximum possible size of Qʰ if there are no deflations
+            Rʰ = zeros(ComplexF64,m₂[j],m₂[j]) #maximum possible size of Rʰ if there are no deflations
             η = 0 #keeps track of the rank of the new block so far
-            for i in 1:m₂[j])
+            for i in 1:m₂[j]
                 α = norm(R[:,i]) #needed in a moment for deflation detection
                 for ι in 1:sum(m[1:j]) #ran out of latin iteration variable names lol
                     S[ι,i] = Qⱼ[:,ι]'*R[:,i] #orthogonalisation coefficients against previously orthogonalised blocks
@@ -706,11 +727,11 @@ function continueBTOAR!(M⁻¹::Function,D::Function,K::Function,Q::Matrix,U::Ma
                 end
             end
         elseif orth == :CGS2
-            Sⱼ = Matrix{ComplexF64}(undef,sum(m[1:j]),m₂[j])) #maximum possible size of Sⱼ if there are no deflations
-            Qʰ = Matrix{ComplexF64}(undef,n,m₂[j])) #maximum possible size of Qʰ if there are no deflations
-            Rʰ = zeros(ComplexF64,m₂[j]),m₂[j])) #maximum possible size of Rʰ if there are no deflations
+            Sⱼ = Matrix{ComplexF64}(undef,sum(m[1:j]),m₂[j]) #maximum possible size of Sⱼ if there are no deflations
+            Qʰ = Matrix{ComplexF64}(undef,n,m₂[j]) #maximum possible size of Qʰ if there are no deflations
+            Rʰ = zeros(ComplexF64,m₂[j],m₂[j]) #maximum possible size of Rʰ if there are no deflations
             η = 0 #keeps track of the rank of the new block so far
-            for i in 1:m₂[j])
+            for i in 1:m₂[j]
                 α = norm(R[:,i]) #needed in a moment for deflation detection
                 S[:,i] = Q[:,1:sum(m[1:j])]'*R[:,i] #orthogonalisation coefficients against previously orthogonalised blocks
                 Rʰ[1:η,i] = Qʰ[:,1:η]'*R[:,i] #orthogonalisation coefficients against orthogonalised part of current block
@@ -730,13 +751,13 @@ function continueBTOAR!(M⁻¹::Function,D::Function,K::Function,Q::Matrix,U::Ma
                 end
             end
         elseif orth == :MGS2
-            S = Matrix{ComplexF64}(undef,sum(m[1:j]),m₂[j])) #maximum possible size of Sⱼ if there are no deflations
-            Sᵣₑₛ = Vector{ComplexF64}(undef,sum(m[1:j])) 
-            Qʰ = Matrix{ComplexF64}(undef,n,m₂[j])) #maximum possible size of Qʰ if there are no deflations
-            Rʰ = zeros(ComplexF64,m₂[j]),m₂[j])) #maximum possible size of Rʰ if there are no deflations
+            S = Matrix{ComplexF64}(undef,sum(m[1:j]),m₂[j]) #maximum possible size of Sⱼ if there are no deflations
+            Sᵣₑₛ = Vector{ComplexF64}(undef,sum(m[1:j]))
+            Qʰ = Matrix{ComplexF64}(undef,n,m₂[j]) #maximum possible size of Qʰ if there are no deflations
+            Rʰ = zeros(ComplexF64,m₂[j],m₂[j]) #maximum possible size of Rʰ if there are no deflations
             Rᵣₑₛ = Vector{ComplexF64}(undef,l-1) #l-1 because it only stores the superdiagonal part from orthogonalisation, not the norm
             η = 0 #keeps track of the rank of the new block so far
-            for i in 1:m₂[j])
+            for i in 1:m₂[j]
                 α = norm(Rⱼ[:,i]) #needed in a moment for deflation detection
                 for ι in 1:sum(m[1:j]) #ran out of latin iteration variable names lol
                     S[ι,i] = Q[:,ι]'*R[:,i] #orthogonalisation coefficients against previously orthogonalised blocks
@@ -779,7 +800,7 @@ function continueBTOAR!(M⁻¹::Function,D::Function,K::Function,Q::Matrix,U::Ma
             Qʰ,Rʰ = rrqr(R,deftol)
         end
         m[j+1] = size(Qʰ,2) #record the rank of Rⱼ-Qⱼ*Sⱼ
-        if m[j+1] < m₂[j]) #if we have deflation
+        if m[j+1] < m₂[j] #if we have deflation
             if verb == 1 #if we have medium verbosity
                 print("🟨j=$j,mⱼ=$(m[j+1])\n") #tell the user
             elseif verb == 2 #if we have high verbosity
@@ -829,7 +850,7 @@ function continueBTOAR!(M⁻¹::Function,D::Function,K::Function,Q::Matrix,U::Ma
         Qᵗ = Matrix(Qᵗ) #we must force explicit formation of Qᵗ
         Rᵗ = Rᵗ²*Rᵗ¹
         m₂[j+1] = size(Qᵗ,2)
-        if rank(Rᵗ,rtol=deftol) < m₂[j]) #this means (at least partial) breakdown of the concurrent block Arnoldi procedure
+        if rank(Rᵗ,rtol=deftol) < m₂[j] #this means (at least partial) breakdown of the concurrent block Arnoldi procedure
             if verb == 2
                 rk = rank(Rᵗ,rtol=deftol)
                 print("🟥Breakdown at j=$j (rank=$rk)\n")
